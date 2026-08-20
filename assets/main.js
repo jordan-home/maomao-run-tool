@@ -161,10 +161,12 @@
     const tRose = tBaobab + 0.006 * reg.bloomBias;
     // Fairytale passers-by — scene-bound ones live in the grid; the two who are
     // mid-journey in their own stories (Cinderella, Red Riding Hood) walk instead.
-    const tThumb = tRose + 0.0035 * reg.bloomBias;
-    const tMermaid = tThumb + 0.0035;
-    const tSleeping = tMermaid + 0.0035 * reg.duskBias;
-    const tGinger = tSleeping + 0.0035;
+    // Deliberately rarer than the rose/well/sheep finds: meeting one should feel
+    // like stumbling on someone else's story, not walking through a cast call.
+    const tThumb = tRose + 0.0012 * reg.bloomBias;
+    const tMermaid = tThumb + 0.0012;
+    const tSleeping = tMermaid + 0.0012 * reg.duskBias;
+    const tGinger = tSleeping + 0.0012;
     const t0 = tGinger + 0.04*reg.rockBias, t1=t0+0.03*reg.rockBias, t2=t1+0.035, t3=t2+0.035;
     const t4 = t3 + (0.02+e*0.05);
     const t5 = t4 + (0.10+e*0.22) * reg.bloomBias;
@@ -1357,8 +1359,9 @@
     { kind:'cinderella', draw:drawCinderella, speed:26, radius:34, icon:'👠', whispers:CINDERELLA_WHISPERS },
     { kind:'redhood',    draw:drawRedHood,    speed:22, radius:34, icon:'🧺', whispers:REDHOOD_WHISPERS },
   ];
-  const NPC_MAX = 3;
-  const NPC_DESPAWN = 1500;
+  // One at a time: a lone passer-by reads as an encounter, a crowd reads as traffic.
+  const NPC_MAX = 1;
+  const NPC_DESPAWN = 1100;
   const npcs = [];
 
   function spawnNpc(){
@@ -1376,7 +1379,7 @@
   }
 
   function updateNpcs(dt){
-    if (npcs.length < NPC_MAX && Math.random() < dt*0.4) spawnNpc();
+    if (npcs.length < NPC_MAX && Math.random() < dt*0.09) spawnNpc();
     for (let i=npcs.length-1; i>=0; i--){
       const n = npcs[i];
       const dx = n.x - state.foxX, dy = n.y - state.foxY;

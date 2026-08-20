@@ -216,7 +216,9 @@
     transform:rotate(-3deg) scale(0.9) translateY(10px);
     opacity:0;
     transition:transform 0.45s cubic-bezier(.34,1.56,.64,1), opacity 0.3s ease;
-    max-width:78%;
+    /* the photo is square, so height has to bound it too — width alone lets it
+       run off the bottom of a short/wide viewport */
+    max-width:min(76vw, 42vh, 340px);
     position:relative;
   }
   #polaroid.show, #photoViewPolaroid.show{ transform:rotate(-2deg) scale(1) translateY(0); opacity:1; }
@@ -228,7 +230,7 @@
     transform:rotate(2deg) scale(0.9) translateY(10px);
     opacity:0;
     transition:transform 0.35s cubic-bezier(.34,1.56,.64,1), opacity 0.3s ease;
-    max-width:78%;
+    max-width:min(76vw, 46vh, 340px);
     position:relative;
   }
   #photoViewPolaroid img{ display:block; width:100%; border-radius:2px; background:#160D22; }
