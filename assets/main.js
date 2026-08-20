@@ -1441,9 +1441,11 @@
       }
       if (dist < FOX_RADIUS + 12){
         dustMotes.splice(i,1);
+        const first = stardust === 0;
         addStardust(1);
         spawnBurst('#FFE9A8', 10);
-        showWhisper('⭐ 拾到一粒星尘');
+        // the first one has to say where it gets spent, or it reads as pure decor
+        showWhisper(first ? '⭐ 拾到一粒星尘 · 在「日记」里可以花掉' : '⭐ 拾到一粒星尘');
       }
     }
   }
@@ -2752,52 +2754,56 @@
     chapters.forEach(c => addCard('Lv.' + c.level, c.title, c.text, c.stage));
     asteroids.forEach(a => addCard('🪐', a.title, a.text));
 
-    // Stardust sink #1: light a waymark you have already walked past.
-    const unlit = (lifetime.marks||[]).filter(m => !m.lit);
-    if (unlit.length){
-      const cost = 5;
-      const card = addCard('⭐', '点亮一座路标',
-        `你有 ${stardust} 粒星尘。花 ${cost} 粒，可以点亮最早那座还暗着的路标（${unlit[0].meters}m），它会在回顾里一直亮着。`);
+    // The stardust counter is always shown, with every use listed whether or not
+    // it is available yet — otherwise you pick up stardust and find nowhere at all
+    // to spend it, with nothing explaining why.
+    const dustCard = addCard('⭐', '星尘', `你现在有 ${stardust} 粒。星尘只在这里花掉。`);
+    dustCard.style.borderColor = 'rgba(255,228,150,0.4)';
+
+    const addUse = (label, cost, desc, ready, reason, onBuy)=>{
+      const row = document.createElement('div');
+      row.className = 'dc-text';
+      row.style.marginTop = '10px';
+      row.style.opacity = ready ? '1' : '0.55';
+      row.textContent = `${label} · ${cost} 粒 — ${ready ? desc : reason}`;
+      dustCard.appendChild(row);
+      if (!ready) return;
       const btn = document.createElement('button');
       btn.className = 'bigbtn iconbtn';
-      btn.style.marginTop = '10px';
-      btn.innerHTML = '<span class="bi">✨</span>点亮 ' + unlit[0].meters + 'm';
+      btn.style.marginTop = '8px';
+      btn.innerHTML = `<span class="bi">✨</span>${label}`;
       btn.disabled = stardust < cost;
-      btn.addEventListener('click', ()=>{
-        if (!spendStardust(cost)) return;
+      if (btn.disabled) btn.style.opacity = '0.45';
+      btn.addEventListener('click', ()=>{ if (spendStardust(cost)){ onBuy(); openDiary(); } });
+      dustCard.appendChild(btn);
+    };
+
+    const unlit = (lifetime.marks||[]).filter(m => !m.lit);
+    addUse('点亮路标', 5,
+      `点亮 ${unlit[0] ? unlit[0].meters+'m' : ''} 那座路标，它会在回顾里一直亮着`,
+      unlit.length > 0,
+      (lifetime.marks||[]).length ? '所有路标都已经亮着了' : '还没走到路标（累计 1000 米时出现第一座）',
+      ()=>{
         unlit[0].lit = true;
         const live = waymarks.find(w => w.meters === unlit[0].meters);
         if (live) live.lit = true;
         saveLifetime();
-        openDiary();
       });
-      card.appendChild(btn);
-    }
 
-    // Stardust sink #2: buy a rare capture style instead of waiting on bond level.
-    const lockable = UNLOCKABLE_STYLES.filter(s => !unlockedStyles.includes(s.name) && bondLevel < BOND_UNLOCK_STYLE_AT);
-    if (lockable.length){
-      const cost = 8;
-      const card = addCard('⭐', '换一种相框',
-        `花 ${cost} 粒星尘，提前解锁「${lockable[0].name}」这种拍照风格，不用等羁绊攒到 Lv.${BOND_UNLOCK_STYLE_AT}。`);
-      const btn = document.createElement('button');
-      btn.className = 'bigbtn iconbtn';
-      btn.style.marginTop = '10px';
-      btn.innerHTML = '<span class="bi">🖼️</span>解锁 ' + lockable[0].name;
-      btn.disabled = stardust < cost;
-      btn.addEventListener('click', ()=>{
-        if (!spendStardust(cost)) return;
-        unlockedStyles.push(lockable[0].name);
-        saveStyles();
-        openDiary();
-      });
-      card.appendChild(btn);
-    }
+    const lockable = UNLOCKABLE_STYLES.filter(s => !unlockedStyles.includes(s.name));
+    const alreadyByBond = lockable.length && bondLevel >= BOND_UNLOCK_STYLE_AT;
+    addUse('解锁相框', 8,
+      `提前解锁「${lockable[0] ? lockable[0].name : ''}」这种拍照风格`,
+      lockable.length > 0 && !alreadyByBond,
+      alreadyByBond ? `羁绊已到 Lv.${BOND_UNLOCK_STYLE_AT}，这个风格自己解锁了` : '相框都已经解锁了',
+      ()=>{ unlockedStyles.push(lockable[0].name); saveStyles(); });
 
     diaryOverlay.classList.add('show');
   }
 
   document.getElementById('diaryBtn').addEventListener('click', openDiary);
+  // the counter is the obvious thing to reach for when you wonder what it's worth
+  document.getElementById('dustChip').addEventListener('click', openDiary);
   document.getElementById('diaryCloseBtn').addEventListener('click', ()=>{
     diaryOverlay.classList.remove('show');
     state.paused = false;
