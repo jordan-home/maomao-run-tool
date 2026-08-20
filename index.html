@@ -295,6 +295,7 @@
   }
   .diary-card .dc-text{
     color:rgba(255,243,224,0.85); font-size:12.5px; line-height:1.6;
+    white-space:pre-line;
   }
 
   #galleryGrid{
@@ -391,6 +392,7 @@
           <span id="stateLabel">🐾</span>
           <span id="bumpLabel">0</span>
         </div>
+        <div class="chip" id="dustChip">⭐ <span id="dustLabel">0</span></div>
         <div class="chip" id="speedChip"><span id="speedLabel">1.0x</span></div>
         <div class="chip dist" id="distLabel">0 m</div>
       </div>
@@ -429,8 +431,9 @@
           <img id="polaroidImg" alt="">
           <div class="caption" id="polaroidCaption">💫</div>
         </div>
-        <div class="save-hint" id="saveHint">已收藏进相册 📔</div>
+        <div class="save-hint" id="saveHint">要把这一张留下来吗？</div>
         <div class="rowbtns" style="margin-top:14px;">
+          <button class="bigbtn iconbtn" id="keepPhotoBtn"><span class="bi">💾</span>留下</button>
           <button class="bigbtn secondary iconbtn" id="galleryFromBumpBtn"><span class="bi">📔</span>相册</button>
         </div>
         <div class="rowbtns" style="margin-top:12px;">

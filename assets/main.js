@@ -80,10 +80,44 @@
     const wy = y + (valueNoise(x*0.8+53.7, y*0.8+53.7, 402) - 0.5) * 2.6;
     return [wx, wy];
   }
+  // A far lower-frequency field than hue/mood/energy: it changes only every few
+  // thousand metres, so what *grows* here shifts (not just what colour it is).
+  // Colour drift alone was why distant stretches still felt like the same place.
+  const REGIONS = [
+    { key:'bloom',  name:'花海',   bloomBias:1.9, rockBias:0.55, asteroidBias:0.8, duskBias:0.7 },
+    { key:'barren', name:'枯木荒原', bloomBias:0.35, rockBias:1.9, asteroidBias:0.9, duskBias:1.1 },
+    { key:'mist',   name:'浓雾地带', bloomBias:0.8, rockBias:1.0, asteroidBias:1.0, duskBias:1.6 },
+    { key:'starlit',name:'星光旷野', bloomBias:0.7, rockBias:0.7, asteroidBias:2.6, duskBias:1.3 },
+  ];
+  function regionAt(wx, wy){
+    const n = fbm(wx*0.00016 + 4100, wy*0.00016 + 4100, 1300);
+    const idx = Math.min(REGIONS.length-1, Math.floor(n * REGIONS.length));
+    return REGIONS[idx];
+  }
+
+  // Time layer: the same place looks different morning vs. night, which makes the
+  // world feel fresh across days without needing more world.
+  function timeOfDay(){
+    const h = new Date().getHours() + new Date().getMinutes()/60;
+    // 0 = deep night .. 1 = full daylight
+    const day = Math.max(0, Math.min(1, Math.sin((h - 6) / 24 * Math.PI * 2) * 0.5 + 0.5));
+    return {
+      day,
+      warmth: Math.max(0, Math.min(1, 1 - Math.abs(h - 18)/6)), // golden hour near dusk
+      lift: (day - 0.5) * 14,   // lightness offset applied to the ground wash
+      hueShift: (1 - day) * 24, // nights drift cooler/bluer
+    };
+  }
+  let tod = timeOfDay();
+  setInterval(()=>{
+    tod = timeOfDay();
+    cellCache.clear(); // cached cells carry a baked palette, so re-derive them
+  }, 60000);
+
   function paletteAt(wx, wy){
     const p = warp(wx*0.0010, wy*0.0010);
-    const hue = fbm(p[0], p[1], 500) * 360 * 2.4; // wide-range warped hue drift
-    const mood = fbm(wx*0.00075 + 300, wy*0.00075 + 300, 600);   // 0 dark/moody .. 1 bright/airy
+    const hue = fbm(p[0], p[1], 500) * 360 * 2.4 + tod.hueShift; // wide-range warped hue drift
+    const mood = Math.max(0, Math.min(1, fbm(wx*0.00075 + 300, wy*0.00075 + 300, 600) + (tod.day-0.5)*0.3));
     const energy = fbm(wx*0.0016 + 700, wy*0.0016 + 700, 800);   // 0 calm/sparse .. 1 vivid/dense
     const accentHue = hue + 130 + fbm(wx*0.0021, wy*0.0021, 900) * 100;
     return { hue, mood, energy, accentHue };
@@ -116,17 +150,24 @@
     const worldCy = cy*CELL + CELL/2 + jy;
     const pal = paletteAt(worldCx, worldCy);
     const e = pal.energy;
+    const reg = regionAt(worldCx, worldCy);
     let type = 'empty';
     // Rare Little-Prince-flavored finds, ordered before the common decor bands.
-    const tAsteroid = 0.003;
+    const tAsteroid = 0.003 * reg.asteroidBias;
     const tWell = tAsteroid + 0.005;
     const tSheep = tWell + 0.005;
     const tSnake = tSheep + 0.005;
     const tBaobab = tSnake + 0.008;
-    const tRose = tBaobab + 0.006;
-    const t0=tRose+0.04, t1=t0+0.03, t2=t1+0.035, t3=t2+0.035;
+    const tRose = tBaobab + 0.006 * reg.bloomBias;
+    // Fairytale passers-by — scene-bound ones live in the grid; the two who are
+    // mid-journey in their own stories (Cinderella, Red Riding Hood) walk instead.
+    const tThumb = tRose + 0.0035 * reg.bloomBias;
+    const tMermaid = tThumb + 0.0035;
+    const tSleeping = tMermaid + 0.0035 * reg.duskBias;
+    const tGinger = tSleeping + 0.0035;
+    const t0 = tGinger + 0.04*reg.rockBias, t1=t0+0.03*reg.rockBias, t2=t1+0.035, t3=t2+0.035;
     const t4 = t3 + (0.02+e*0.05);
-    const t5 = t4 + (0.10+e*0.22);
+    const t5 = t4 + (0.10+e*0.22) * reg.bloomBias;
     const t6 = t5 + (0.10+e*0.16);
     const t7 = t6 + (0.05+e*0.05);
     const t8 = t7 + 0.04;
@@ -136,6 +177,10 @@
     else if (r < tSnake) type = 'snake';
     else if (r < tBaobab) type = 'baobab';
     else if (r < tRose) type = 'rose';
+    else if (r < tThumb) type = 'thumbelina';
+    else if (r < tMermaid) type = 'mermaid';
+    else if (r < tSleeping) type = 'sleeping';
+    else if (r < tGinger) type = 'gingerbread';
     else if (r < t0) type = 'rock';
     else if (r < t1) type = 'log';
     else if (r < t2) type = 'speedUp';
@@ -162,6 +207,7 @@
     speedMultiplier:1, speedTarget:1, speedVelocity:0, lastSpeedCellKey:null,
     lastRoseCellKey:null, lastWhisperMilestone:0,
     lastWellCellKey:null, lastSheepCellKey:null, lastSnakeCellKey:null, lastAsteroidCellKey:null,
+    lastFolkKeys:{},
     wander:false,
   };
   let wanderHeading = 0;
@@ -705,6 +751,10 @@
       case 'sheep': drawSheepBox(sx,sy,cell); break;
       case 'snake': drawSnake(sx,sy,cell); break;
       case 'asteroid': drawAsteroid(sx,sy,cell); break;
+      case 'thumbelina': drawThumbelina(sx,sy,cell,frameT); break;
+      case 'mermaid': drawMermaid(sx,sy,cell,frameT); break;
+      case 'sleeping': drawSleepingBeauty(sx,sy,cell,frameT); break;
+      case 'gingerbread': drawGingerbread(sx,sy,cell,frameT); break;
     }
   }
 
@@ -917,6 +967,562 @@
     ctx.restore();
   }
 
+  // ================= Fairytale folk =================
+  // Passers-by from other people's stories. They are *people*, so they reuse the
+  // fox's chibi proportions (oversized round head, dot eyes, blush) rather than the
+  // prop-riddle style used for the sheep-crate and the boa/hat — a spindle alone
+  // doesn't read as Sleeping Beauty; a girl asleep beside one does.
+  const SKIN = '#FFE2C4';
+
+  const THUMBELINA_WHISPERS = [
+    '花瓣合上的时候，她比谁都睡得安稳',
+    '田鼠说她太小，配不上做邻居，她只是笑笑没接话',
+    '燕子伤得很重那年，是她把自己的毯子让了出去',
+    '别人替她安排的婚事，她一次都没答应过',
+    '后来才知道，她的国王，翅膀比她还透明'
+  ];
+  const MERMAID_WHISPERS = [
+    '走一步，像踩在刀尖上，她一声都没喊',
+    '她本可以说，却一直没说',
+    '姐姐们把头发剪短，换回一把刀，她没接',
+    '黎明前，她纵身跳进了海里，没有回头',
+    '浪花散开的地方，风比别处更轻一点'
+  ];
+  const CINDERELLA_WHISPERS = [
+    '她数着钟声，第十二下之前必须跑出去',
+    '留在台阶上的那只鞋，比她本人先被记住',
+    '姐姐们削掉了脚跟，鞋还是不合脚',
+    '灰烬里长出来的树，年年都替她开花',
+    '鸽子说，谎话藏不住，鞋里有血'
+  ];
+  const REDHOOD_WHISPERS = [
+    '篮子里的东西，是给外婆的，不是给陌生人看的',
+    '狼问她走哪条路，她如实说了，后来常常想起这件事',
+    '外婆的耳朵、眼睛、牙齿，一样一样地不对劲',
+    '猎人经过时，天刚好还没黑透',
+    '后来她学会了——礼貌，不等于要老实回答陌生人'
+  ];
+  const GINGERBREAD_WHISPERS = [
+    '面包屑撒下去了，鸟比孩子先找到',
+    '糖做的屋顶，第一口最甜，后面就说不好了',
+    '她把弟弟推进炉子前，先把自己的手擦干净',
+    '走出森林那天，两人谁都没回头看一眼',
+    '后来家里桌上，再没缺过一顿饭'
+  ];
+  const SLEEPING_WHISPERS = [
+    '纺锤只扎破了一根手指，代价是一百年',
+    '宫殿里的时钟，停在了同一秒，谁都没再上发条',
+    '荆棘长得比城墙高，倒也挡住了不该来的人',
+    '睡着的这段时间，她其实什么梦都没做',
+    '醒来第一句话不是"谢谢"，是"这是多久之后"'
+  ];
+
+  // The scene-bound folk: they belong to a place (a flower, sea-foam, briars, a
+  // house), so they stay in the deterministic grid rather than wandering.
+  const FOLK_ZONES = [
+    { type:'thumbelina',  radius:34, icon:'🌷', whispers:THUMBELINA_WHISPERS },
+    { type:'mermaid',     radius:34, icon:'🫧', whispers:MERMAID_WHISPERS },
+    { type:'sleeping',    radius:40, icon:'🧵', whispers:SLEEPING_WHISPERS },
+    { type:'gingerbread', radius:44, icon:'🍬', whispers:GINGERBREAD_WHISPERS },
+  ];
+
+  function chibiHead(x, y, r, opts){
+    const o = opts || {};
+    ctx.fillStyle = o.skin || SKIN;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,158,181,0.5)';
+    ctx.beginPath(); ctx.ellipse(x-r*0.6, y+r*0.26, r*0.23, r*0.14, 0,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x+r*0.6, y+r*0.26, r*0.23, r*0.14, 0,0,Math.PI*2); ctx.fill();
+    const ex = r*0.35, ey = -r*0.02;
+    if (o.eyes === 'closed'){
+      ctx.strokeStyle = '#3A2A1E';
+      ctx.lineWidth = Math.max(1, r*0.1);
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(x-ex, y+ey, r*0.2, Math.PI*1.12, Math.PI*1.88); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x+ex, y+ey, r*0.2, Math.PI*1.12, Math.PI*1.88); ctx.stroke();
+    } else {
+      const er = r*0.18;
+      ctx.fillStyle = '#3A2A1E';
+      ctx.beginPath(); ctx.arc(x-ex, y+ey, er, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(x+ex, y+ey, er, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath(); ctx.arc(x-ex-er*0.3, y+ey-er*0.42, er*0.33, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(x+ex-er*0.3, y+ey-er*0.42, er*0.33, 0, Math.PI*2); ctx.fill();
+    }
+  }
+
+  function specialGlow(sx, sy, rad, col){
+    const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, rad);
+    g.addColorStop(0, col);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(sx, sy, rad, 0, Math.PI*2); ctx.fill();
+  }
+
+  // 拇指姑娘 — a tulip held open like a cradle, a girl small enough to sleep in it
+  function drawThumbelina(sx, sy, cell, t){
+    const petalHue = 330 + Math.sin(cell.seed*9)*30;
+    const sway = Math.sin((t||0)*0.9 + cell.seed*6) * 0.06;
+    drawShadow(sx, sy+16, 14, 5, 0.26);
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(sway);
+    ctx.strokeStyle = hsl(130, 35, 30); ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(0, 4); ctx.lineTo(0, 18); ctx.stroke();
+    ctx.fillStyle = hsl(130, 35, 30);
+    ctx.beginPath(); ctx.ellipse(-6, 12, 6, 2.6, 0.5, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = hsl(petalHue, 62, 44);
+    ctx.beginPath(); ctx.ellipse(0, -3, 15, 13, 0, Math.PI, Math.PI*2); ctx.fill();
+    chibiHead(0, -7, 6.2, { eyes:'closed' });
+    ctx.fillStyle = hsl(petalHue+18, 45, 82);
+    ctx.beginPath(); ctx.ellipse(0, -1, 6.5, 4, 0, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = '#C98A4B'; ctx.lineWidth = 1.3;
+    ctx.beginPath(); ctx.moveTo(-4,-11); ctx.quadraticCurveTo(-7,-14,-4.5,-15); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(4,-11); ctx.quadraticCurveTo(7,-14,4.5,-15); ctx.stroke();
+    ctx.fillStyle = hsl(petalHue, 70, 62);
+    ctx.beginPath();
+    ctx.moveTo(-14,-3); ctx.quadraticCurveTo(-16,7,-7,8); ctx.quadraticCurveTo(-11,1,-9,-4); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(14,-3); ctx.quadraticCurveTo(16,7,7,8); ctx.quadraticCurveTo(11,1,9,-4); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(0, 2, 9, 7, 0, 0, Math.PI); ctx.fill();
+    ctx.restore();
+    specialGlow(sx, sy-8, 30, hsl(petalHue, 70, 78, 0.16));
+  }
+
+  // 小美人鱼 — girl above, fish below; the foam she is about to become underneath
+  function drawMermaid(sx, sy, cell, t){
+    const bob = Math.sin((t||0)*1.1 + cell.seed*7) * 1.6;
+    drawShadow(sx, sy+12, 18, 5, 0.2);
+    ctx.save();
+    ctx.translate(sx, sy + bob);
+    ctx.fillStyle = 'rgba(232,248,255,0.45)';
+    [[-15,18,6],[-5,21,5],[8,19,6],[16,15,4]].forEach(f=>{
+      ctx.beginPath(); ctx.arc(f[0], f[1], f[2], 0, Math.PI*2); ctx.fill();
+    });
+    // tail: a body that tapers at the waist, then flares into a split fluke —
+    // without the taper and the notch it just reads as a coloured blob
+    const tail = ctx.createLinearGradient(0, -2, 0, 22);
+    tail.addColorStop(0, hsl(168, 58, 42));
+    tail.addColorStop(0.55, hsl(190, 52, 52));
+    tail.addColorStop(1, hsl(285, 48, 70));
+    ctx.fillStyle = tail;
+    ctx.beginPath();
+    ctx.moveTo(-5, 1);
+    ctx.quadraticCurveTo(-7, 9, -4, 14);   // taper down the tail
+    ctx.quadraticCurveTo(-16, 15, -17, 24); // left fluke
+    ctx.quadraticCurveTo(-8, 20, 0, 17);    // notch between the flukes
+    ctx.quadraticCurveTo(8, 20, 17, 24);    // right fluke
+    ctx.quadraticCurveTo(16, 15, 4, 14);
+    ctx.quadraticCurveTo(7, 9, 5, 1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0,3); ctx.lineTo(0,16); ctx.stroke();
+    ctx.fillStyle = SKIN;
+    ctx.beginPath(); ctx.ellipse(0, -5, 6.5, 8, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = hsl(200, 45, 22);
+    ctx.beginPath();
+    ctx.moveTo(-2,-18);
+    ctx.quadraticCurveTo(-19,-15,-21,2);
+    ctx.quadraticCurveTo(-13,-6,-8,-12);
+    ctx.fill();
+    chibiHead(0, -17, 11, { eyes:'closed' });
+    ctx.fillStyle = hsl(200, 45, 22);
+    ctx.beginPath(); ctx.ellipse(0, -22, 11, 6, 0, Math.PI, Math.PI*2); ctx.fill();
+    ctx.restore();
+    specialGlow(sx, sy-6, 34, 'rgba(150,230,255,0.16)');
+  }
+
+  // 灰姑娘 — mid-flight, one foot bare, the slipper already behind her
+  function drawCinderella(sx, sy, e, t){
+    const step = Math.sin((t||0)*6 + e.seed*5);
+    drawShadow(sx, sy+18, 15, 5, 0.26);
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.save();
+    ctx.translate(-24, 16);
+    ctx.fillStyle = 'rgba(198,232,255,0.8)';
+    ctx.beginPath();
+    ctx.moveTo(-6,2); ctx.quadraticCurveTo(-6,-4,2,-4); ctx.quadraticCurveTo(7,-4,7,2);
+    ctx.lineTo(6,3); ctx.lineTo(5,7); ctx.lineTo(3,7); ctx.lineTo(3,3); ctx.lineTo(-6,3);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = 'rgba(240,140,50,0.75)';
+    [[-34,19,2],[-30,22,1.5],[-38,22,1.6]].forEach(p=>{
+      ctx.beginPath(); ctx.arc(p[0],p[1],p[2],0,Math.PI*2); ctx.fill();
+    });
+    ctx.strokeStyle = SKIN; ctx.lineWidth = 3.4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-3, 8); ctx.lineTo(-4, 18); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(4, 8); ctx.lineTo(9, 13 - Math.abs(step)*3); ctx.stroke();
+    const gown = ctx.createLinearGradient(0,-8,0,12);
+    gown.addColorStop(0, '#FFF4D6');
+    gown.addColorStop(1, '#E8C486');
+    ctx.fillStyle = gown;
+    ctx.beginPath();
+    ctx.moveTo(-6,-8); ctx.lineTo(6,-8);
+    ctx.quadraticCurveTo(15, 8, 13, 11);
+    ctx.quadraticCurveTo(0, 14, -13, 11);
+    ctx.quadraticCurveTo(-15, 8, -6,-8);
+    ctx.fill();
+    chibiHead(0, -17, 11, {});
+    ctx.fillStyle = '#E0B060';
+    ctx.beginPath(); ctx.ellipse(0, -22, 11, 6.5, 0, Math.PI, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(-11, -15, 4, 7, 0.2, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(11, -15, 4, 7, -0.2, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#FFD86B';
+    ctx.beginPath();
+    ctx.moveTo(-5,-26); ctx.lineTo(-2.5,-30); ctx.lineTo(0,-26); ctx.lineTo(2.5,-30); ctx.lineTo(5,-26);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+    specialGlow(sx, sy-10, 32, 'rgba(255,225,150,0.15)');
+  }
+
+  // 小红帽 — the hood is worn by a child, and the wolf waits a little way off
+  function drawRedHood(sx, sy, e, t){
+    const step = Math.sin((t||0)*5 + e.seed*4);
+    drawShadow(sx, sy+18, 14, 5, 0.28);
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.strokeStyle = '#6B4A32'; ctx.lineWidth = 3.4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-3,10); ctx.lineTo(-4+step*2, 18); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(3,10); ctx.lineTo(4-step*2, 18); ctx.stroke();
+    ctx.fillStyle = '#8A5A32';
+    ctx.beginPath(); ctx.moveTo(11,6); ctx.lineTo(21,6); ctx.lineTo(19,14); ctx.lineTo(13,14); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#8A5A32'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(16, 6, 4, Math.PI, 0); ctx.stroke();
+    ctx.fillStyle = '#C8232C';
+    ctx.beginPath();
+    ctx.moveTo(-7,-10); ctx.lineTo(7,-10);
+    ctx.quadraticCurveTo(13,6,11,11);
+    ctx.lineTo(-11,11);
+    ctx.quadraticCurveTo(-13,6,-7,-10);
+    ctx.fill();
+    chibiHead(0, -16, 10, {});
+    ctx.fillStyle = '#E03A42';
+    ctx.beginPath();
+    ctx.moveTo(-12,-13);
+    ctx.quadraticCurveTo(-11,-30, 0,-30);
+    ctx.quadraticCurveTo(11,-30, 12,-13);
+    ctx.quadraticCurveTo(6,-19, 0,-19);
+    ctx.quadraticCurveTo(-6,-19, -12,-13);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(140,20,26,0.5)';
+    ctx.beginPath();
+    ctx.moveTo(-12,-13); ctx.quadraticCurveTo(0,-20, 12,-13);
+    ctx.quadraticCurveTo(0,-16,-12,-13);
+    ctx.fill();
+    ctx.restore();
+    const wx = sx + 42, wy = sy + 8;
+    ctx.save();
+    ctx.fillStyle = 'rgba(12,16,14,0.7)';
+    ctx.beginPath(); ctx.ellipse(wx, wy+4, 15, 8, 0, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(wx-7,wy-1); ctx.lineTo(wx-4,wy-9); ctx.lineTo(wx-1,wy-1); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(wx+1,wy-1); ctx.lineTo(wx+4,wy-9); ctx.lineTo(wx+7,wy-1); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    const blink = 0.6 + Math.sin((t||0)*3 + e.seed*9)*0.4;
+    specialGlow(wx-4, wy, 7, 'rgba(255,214,60,'+(0.5*blink).toFixed(3)+')');
+    specialGlow(wx+4, wy, 7, 'rgba(255,214,60,'+(0.5*blink).toFixed(3)+')');
+    ctx.fillStyle = 'rgba(255,226,90,'+(0.75*blink).toFixed(3)+')';
+    ctx.beginPath(); ctx.arc(wx-4, wy, 1.7, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(wx+4, wy, 1.7, 0, Math.PI*2); ctx.fill();
+  }
+
+  // 糖果屋 — Gretel reaching for a house that is too sweet to be safe
+  function drawGingerbread(sx, sy, cell, t){
+    drawShadow(sx+14, sy+16, 24, 7, 0.28);
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.fillStyle = '#B5742F';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(2,-6,30,22,3); else ctx.rect(2,-6,30,22);
+    ctx.fill();
+    ctx.fillStyle = '#8E5620';
+    ctx.beginPath(); ctx.moveTo(-1,-6); ctx.lineTo(17,-24); ctx.lineTo(35,-6); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#FFFDF6';
+    for (let i=0;i<8;i++){
+      ctx.beginPath(); ctx.arc(i*4.6, -5.5, 2.4, 0, Math.PI); ctx.fill();
+    }
+    ctx.save();
+    ctx.translate(26,-20);
+    ctx.lineWidth = 2.6; ctx.lineCap = 'round';
+    for (let i=0;i<5;i++){
+      ctx.strokeStyle = i%2 ? '#FFFFFF' : '#E23B3B';
+      ctx.beginPath(); ctx.arc(0, 0, 4, Math.PI + i*0.32, Math.PI + (i+1)*0.32); ctx.stroke();
+    }
+    ctx.strokeStyle = '#E23B3B'; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(4,0); ctx.lineTo(4,7); ctx.stroke();
+    ctx.restore();
+    [['#FF7EB6',8,2],['#7EE8C0',17,6],['#FFE04D',26,3]].forEach(c=>{
+      ctx.fillStyle = c[0];
+      ctx.beginPath(); ctx.arc(c[1], c[2], 2.6, 0, Math.PI*2); ctx.fill();
+    });
+    ctx.fillStyle = '#6E3F17';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(13,4,8,12,2); else ctx.rect(13,4,8,12);
+    ctx.fill();
+    const reach = Math.sin((t||0)*1.4 + cell.seed*5)*2;
+    ctx.translate(-20, 2);
+    ctx.strokeStyle = '#5E4630'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-2,8); ctx.lineTo(-3,15); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(2,8); ctx.lineTo(3,15); ctx.stroke();
+    ctx.fillStyle = '#5B7FB0';
+    ctx.beginPath();
+    ctx.moveTo(-5,-6); ctx.lineTo(5,-6); ctx.quadraticCurveTo(9,6,7,9); ctx.lineTo(-7,9); ctx.quadraticCurveTo(-9,6,-5,-6);
+    ctx.fill();
+    ctx.fillStyle = '#FFFDF6';
+    ctx.beginPath(); ctx.ellipse(0,4,4.5,4.5,0,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle = SKIN; ctx.lineWidth = 2.8;
+    ctx.beginPath(); ctx.moveTo(5,-3); ctx.lineTo(12,-6+reach); ctx.stroke();
+    chibiHead(0,-14,9.5,{});
+    ctx.fillStyle = '#7A4A20';
+    ctx.beginPath(); ctx.ellipse(0,-19,9.5,5.5,0,Math.PI,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(-10,-16,4,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(10,-16,4,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = 'rgba(196,158,110,0.8)';
+    for (let i=0;i<5;i++){
+      ctx.beginPath(); ctx.arc(sx-32-i*9, sy+18+Math.sin(i)*3, 1.6, 0, Math.PI*2); ctx.fill();
+    }
+    specialGlow(sx+16, sy-6, 36, 'rgba(255,190,120,0.14)');
+  }
+
+  // 睡美人 — the sleeper is the subject; spindle and briars only explain why
+  function drawSleepingBeauty(sx, sy, cell, t){
+    const breath = Math.sin((t||0)*0.8 + cell.seed*5)*0.8;
+    drawShadow(sx+4, sy+10, 26, 7, 0.3);
+    ctx.save();
+    ctx.translate(sx, sy + breath*0.3);
+    ctx.fillStyle = '#4A3260';
+    ctx.beginPath();
+    ctx.moveTo(-14,-4);
+    ctx.quadraticCurveTo(-34,-13,-39,2);
+    ctx.quadraticCurveTo(-27,8,-14,8);
+    ctx.fill();
+    // gown lit brighter than the ground so the sleeper, not the spindle, reads first
+    const gown = ctx.createLinearGradient(-12,-8,28,10);
+    gown.addColorStop(0, '#7C6AA8');
+    gown.addColorStop(1, '#42386A');
+    ctx.fillStyle = gown;
+    ctx.beginPath(); ctx.ellipse(9, 1, 23, 10, 0.04, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.beginPath(); ctx.ellipse(6, -3, 16, 4, 0.05, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = SKIN;
+    ctx.beginPath(); ctx.arc(2, -3, 3, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(7, -1.5, 3, 0, Math.PI*2); ctx.fill();
+    ctx.save();
+    ctx.translate(-15, -5);
+    ctx.rotate(-0.38);
+    chibiHead(0, 0, 12, { eyes:'closed' });
+    ctx.fillStyle = '#4A3260';
+    ctx.beginPath(); ctx.ellipse(0,-5,12,7,0,Math.PI,Math.PI*2); ctx.fill();
+    ctx.restore();
+    ctx.restore();
+    specialGlow(sx-14, sy-6, 34, 'rgba(190,170,255,0.13)');
+    const spx = sx + 32, spy = sy - 2;
+    ctx.save();
+    ctx.fillStyle = '#8A6034';
+    ctx.beginPath(); ctx.ellipse(spx, spy+12, 7, 3, 0, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(spx-3, spy+11); ctx.lineTo(spx, spy-16); ctx.lineTo(spx+3, spy+11);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#A87B49';
+    ctx.beginPath(); ctx.ellipse(spx, spy+1, 4.5, 6, 0, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = '#1E3A2A'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    for (let i=0;i<4;i++){
+      const off = i*0.9 + cell.seed*3;
+      ctx.beginPath();
+      ctx.moveTo(spx-6+i*3, spy+12);
+      ctx.quadraticCurveTo(spx-14+i*8, spy-2+Math.sin(off)*6, spx-20+i*10, spy-14+Math.cos(off)*5);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#1E3A2A';
+    for (let i=0;i<6;i++){
+      const px = spx-18+i*7, py = spy-8+Math.sin(i*1.7+cell.seed*4)*7;
+      ctx.beginPath(); ctx.moveTo(px,py); ctx.lineTo(px+2,py-4); ctx.lineTo(px+3.5,py+0.5); ctx.closePath(); ctx.fill();
+    }
+    const pulse = 0.7 + Math.sin((t||0)*1.6 + cell.seed*8)*0.3;
+    specialGlow(spx, spy-16, 12*pulse, 'rgba(255,40,60,0.5)');
+    ctx.fillStyle = '#E8102E';
+    ctx.beginPath(); ctx.arc(spx, spy-16, 2.4, 0, Math.PI*2); ctx.fill();
+  }
+
+  // ================= Wandering folk, stardust, waymarks =================
+  // A small session-only layer of things that actually move. Deliberately kept out
+  // of the cell grid: a cell is a pure function of its coordinates and so cannot
+  // hold "where is it walking right now" state.
+  const NPC_KINDS = [
+    { kind:'cinderella', draw:drawCinderella, speed:26, radius:34, icon:'👠', whispers:CINDERELLA_WHISPERS },
+    { kind:'redhood',    draw:drawRedHood,    speed:22, radius:34, icon:'🧺', whispers:REDHOOD_WHISPERS },
+  ];
+  const NPC_MAX = 3;
+  const NPC_DESPAWN = 1500;
+  const npcs = [];
+
+  function spawnNpc(){
+    const def = NPC_KINDS[Math.floor(Math.random()*NPC_KINDS.length)];
+    const a = Math.random()*Math.PI*2;
+    const d = randRange(430, 640); // just off-screen, so nobody pops in while you watch
+    npcs.push({
+      def, seed: Math.random(),
+      x: state.foxX + Math.cos(a)*d,
+      y: state.foxY + Math.sin(a)*d,
+      heading: Math.random()*Math.PI*2,
+      wanderT: randRange(1.5, 4),
+      met: false,
+    });
+  }
+
+  function updateNpcs(dt){
+    if (npcs.length < NPC_MAX && Math.random() < dt*0.4) spawnNpc();
+    for (let i=npcs.length-1; i>=0; i--){
+      const n = npcs[i];
+      const dx = n.x - state.foxX, dy = n.y - state.foxY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > NPC_DESPAWN){ npcs.splice(i,1); continue; }
+      n.wanderT -= dt;
+      if (n.wanderT <= 0){
+        n.heading += randRange(-1.2, 1.2);
+        n.wanderT = randRange(1.5, 4);
+      }
+      // they drift freely, but keep a polite distance rather than walking through you
+      if (dist < 70 && dist > 0.01){
+        const away = Math.atan2(dy, dx);
+        let diff = ((away - n.heading + Math.PI) % (Math.PI*2)) - Math.PI;
+        n.heading += diff * Math.min(1, dt*1.6);
+      }
+      n.x += Math.cos(n.heading) * n.def.speed * dt;
+      n.y += Math.sin(n.heading) * n.def.speed * dt;
+      if (!n.met && dist < n.def.radius + FOX_RADIUS){
+        n.met = true;
+        showWhisper(n.def.icon + ' ' + pick(n.def.whispers, n.seed));
+        addBond(1);
+        noteFolkMet(n.def.kind);
+      } else if (n.met && dist > n.def.radius + FOX_RADIUS + 70){
+        n.met = false;
+      }
+    }
+  }
+
+  // Stardust — the one thing you actively pick up, and the only spendable resource.
+  const DUST_MAX = 3;
+  const dustMotes = [];
+
+  function spawnDust(){
+    // Seeded into the path ahead rather than all around: a pickup you can never
+    // reach is just scenery, and the fox only ever travels one way at a time.
+    const heading = Math.atan2(state.dir.y, state.dir.x);
+    const a = heading + randRange(-0.55, 0.55);
+    const d = randRange(320, 520);
+    dustMotes.push({
+      x: state.foxX + Math.cos(a)*d,
+      y: state.foxY + Math.sin(a)*d,
+      seed: Math.random(),
+      born: frameT,
+    });
+  }
+
+  function updateDust(dt){
+    if (dustMotes.length < DUST_MAX && Math.random() < dt*0.22) spawnDust();
+    for (let i=dustMotes.length-1; i>=0; i--){
+      const m = dustMotes[i];
+      const dx = m.x - state.foxX, dy = m.y - state.foxY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 1500){ dustMotes.splice(i,1); continue; }
+      // gentle magnetism once you are close enough to have clearly aimed for it
+      if (dist < 90 && dist > 0.01){
+        m.x -= (dx/dist) * 150 * dt;
+        m.y -= (dy/dist) * 150 * dt;
+      }
+      if (dist < FOX_RADIUS + 12){
+        dustMotes.splice(i,1);
+        addStardust(1);
+        spawnBurst('#FFE9A8', 10);
+        showWhisper('⭐ 拾到一粒星尘');
+      }
+    }
+  }
+
+  function drawDust(sx, sy, m, t){
+    const pulse = 0.7 + Math.sin((t||0)*3 + m.seed*9)*0.3;
+    specialGlow(sx, sy, 16*pulse, 'rgba(255,228,150,0.55)');
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate((t||0)*0.8 + m.seed*6);
+    ctx.fillStyle = '#FFF6D8';
+    ctx.beginPath();
+    for (let i=0;i<4;i++){
+      const a = i*Math.PI/2;
+      ctx.lineTo(Math.cos(a)*5.5, Math.sin(a)*5.5);
+      ctx.lineTo(Math.cos(a+Math.PI/4)*1.8, Math.sin(a+Math.PI/4)*1.8);
+    }
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  // Waymarks — a post carrying the lifetime distance you just crossed. Placed
+  // ahead of the fox when a milestone lands, so everyone meets theirs at the
+  // same number rather than at the same coordinates.
+  const waymarks = [];
+
+  function placeWaymark(meters){
+    const a = Math.random()*Math.PI*2;
+    const d = randRange(260, 420);
+    waymarks.push({
+      x: state.foxX + Math.cos(a)*d,
+      y: state.foxY + Math.sin(a)*d,
+      meters, seed: Math.random(), read:false, lit:false,
+    });
+  }
+
+  function updateWaymarks(dt){
+    for (let i=waymarks.length-1; i>=0; i--){
+      const w = waymarks[i];
+      const dist = Math.hypot(w.x - state.foxX, w.y - state.foxY);
+      if (dist > 2200){ waymarks.splice(i,1); continue; }
+      if (!w.read && dist < 46){
+        w.read = true;
+        recordWaymark(w);
+        showWhisper('🪧 ' + w.meters + ' 米 · ' + waymarkLine(w.meters));
+      }
+    }
+  }
+
+  function drawWaymark(sx, sy, w, t){
+    drawShadow(sx, sy+16, 13, 5, 0.3);
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.fillStyle = '#6E4A2A';
+    ctx.fillRect(-2.5, -6, 5, 22);
+    ctx.fillStyle = '#9A6E3E';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(-19,-26,38,22,3); else ctx.rect(-19,-26,38,22);
+    ctx.fill();
+    ctx.strokeStyle = '#5E3C1E'; ctx.lineWidth = 1.6;
+    ctx.strokeRect(-19,-26,38,22);
+    ctx.fillStyle = w.lit ? '#FFE9A8' : '#F3E2C4';
+    ctx.font = 'bold 13px -apple-system, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(w.meters), 0, -15);
+    // vines gather on the older, farther posts
+    const vines = Math.min(5, 1 + Math.floor(w.meters/2000));
+    ctx.strokeStyle = '#2E5A38'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+    for (let i=0;i<vines;i++){
+      const s = i*1.3 + w.seed*5;
+      ctx.beginPath();
+      ctx.moveTo(-2, 14 - i*4);
+      ctx.quadraticCurveTo(-9 + Math.sin(s)*6, 8 - i*5, -3 + Math.cos(s)*7, 2 - i*5);
+      ctx.stroke();
+    }
+    ctx.restore();
+    if (w.lit){
+      const pulse = 0.75 + Math.sin((t||0)*1.5 + w.seed*7)*0.25;
+      specialGlow(sx, sy-14, 40*pulse, 'rgba(255,220,130,0.3)');
+    }
+  }
+
   // ================= Collision =================
   function checkCollision(){
     const cx0 = Math.floor((state.foxX - CELL) / CELL);
@@ -1104,6 +1710,25 @@
         state.lastAsteroidCellKey = null;
       }
 
+      for (const f of FOLK_ZONES){
+        const fz = checkZone(f.type, f.radius);
+        if (fz){
+          if (fz.key !== state.lastFolkKeys[f.type]){
+            state.lastFolkKeys[f.type] = fz.key;
+            showWhisper(f.icon + ' ' + pick(f.whispers, fz.cell.seed));
+            addBond(1);
+            noteFolkMet(f.type);
+          }
+        } else {
+          state.lastFolkKeys[f.type] = null;
+        }
+      }
+
+      updateNpcs(dt);
+      updateDust(dt);
+      updateWaymarks(dt);
+      trackLifetime(eff * dt);
+
       const whisperMilestone = Math.floor(state.distance / (8*450)); // roughly every ~450m
       if (whisperMilestone > state.lastWhisperMilestone){
         state.lastWhisperMilestone = whisperMilestone;
@@ -1137,18 +1762,30 @@
         items.push(cell);
       }
     }
+    for (const n of npcs) items.push({ x:n.x, y:n.y, npc:n });
+    for (const m of dustMotes) items.push({ x:m.x, y:m.y, dust:m });
+    for (const w of waymarks) items.push({ x:w.x, y:w.y, mark:w });
     items.sort((a,b)=> a.y - b.y);
 
-    for (const cell of items){
-      if (cell.y > state.foxY) continue;
-      drawObject(cell.x - state.foxX + cw/2, cell.y - state.foxY + ch/2, cell);
+    const paint = (it)=>{
+      const sx = it.x - state.foxX + cw/2;
+      const sy = it.y - state.foxY + ch/2;
+      if (it.npc) it.npc.def.draw(sx, sy, it.npc, t);
+      else if (it.dust) drawDust(sx, sy, it.dust, t);
+      else if (it.mark) drawWaymark(sx, sy, it.mark, t);
+      else drawObject(sx, sy, it);
+    };
+
+    for (const it of items){
+      if (it.y > state.foxY) continue;
+      paint(it);
     }
 
     drawFox(cw/2, ch/2, t, pal, state.speedMultiplier);
 
-    for (const cell of items){
-      if (cell.y <= state.foxY) continue;
-      drawObject(cell.x - state.foxX + cw/2, cell.y - state.foxY + ch/2, cell);
+    for (const it of items){
+      if (it.y <= state.foxY) continue;
+      paint(it);
     }
 
     // burst particles (speed zone feedback)
@@ -1178,13 +1815,18 @@
 
   // ================= Collision handling & capture =================
   // ================= Capture flourishes (one unique generative burst per photo) =================
+  function palHue(pal){
+    const h = pal ? pal.hue : Math.random()*360;
+    return ((h % 360) + 360) % 360;
+  }
+
   const CAPTURE_STYLES = [
     { name:'极光乍现', caption:'极光掠过 🌌',
-      draw(cx,cy){
+      draw(cx,cy,pal){
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         ctx.filter = 'blur(8px)';
-        const hueBase = Math.random()*360;
+        const hueBase = palHue(pal);
         const rays = 5 + Math.floor(Math.random()*4);
         for (let i=0;i<rays;i++){
           const ang = Math.random()*Math.PI*2;
@@ -1192,7 +1834,7 @@
           const w = 40 + Math.random()*70;
           const hue = (hueBase + i*37 + Math.random()*30) % 360;
           const grad = ctx.createLinearGradient(cx,cy,cx+Math.cos(ang)*len, cy+Math.sin(ang)*len);
-          grad.addColorStop(0, `hsla(${hue},85%,65%,0.55)`);
+          grad.addColorStop(0, `hsla(${hue},85%,65%,0.30)`);
           grad.addColorStop(1, `hsla(${hue},85%,65%,0)`);
           ctx.strokeStyle = grad;
           ctx.lineWidth = w;
@@ -1203,7 +1845,7 @@
       }
     },
     { name:'花瓣风暴', caption:'花瓣纷飞 🌸',
-      draw(cx,cy){
+      draw(cx,cy,pal){
         ctx.save();
         const n = 45 + Math.floor(Math.random()*35);
         for (let i=0;i<n;i++){
@@ -1213,7 +1855,7 @@
           ctx.translate(x,y);
           ctx.rotate(Math.random()*Math.PI*2);
           ctx.globalAlpha = 0.5 + Math.random()*0.4;
-          ctx.fillStyle = `hsl(${Math.random()*360},75%,68%)`;
+          ctx.fillStyle = `hsl(${palHue(pal)+ (Math.random()-0.5)*70},75%,68%)`;
           ctx.beginPath(); ctx.ellipse(0,0,s,s*0.5,0,0,Math.PI*2); ctx.fill();
           ctx.restore();
         }
@@ -1221,7 +1863,7 @@
       }
     },
     { name:'墨彩飞溅', caption:'颜料四溅 🎨',
-      draw(cx,cy){
+      draw(cx,cy,pal){
         ctx.save();
         const blobs = 10 + Math.floor(Math.random()*10);
         for (let i=0;i<blobs;i++){
@@ -1230,7 +1872,7 @@
           const x = cx+Math.cos(ang)*dist, y = cy+Math.sin(ang)*dist;
           const r = 6 + Math.random()*22;
           ctx.globalAlpha = 0.3 + Math.random()*0.35;
-          ctx.fillStyle = `hsl(${Math.random()*360},70%,55%)`;
+          ctx.fillStyle = `hsl(${palHue(pal)+ (Math.random()-0.5)*80},70%,55%)`;
           const pts = 6 + Math.floor(Math.random()*4);
           ctx.beginPath();
           for (let p=0;p<pts;p++){
@@ -1270,10 +1912,10 @@
       }
     },
     { name:'星尘漩涡', caption:'星尘旋绕 🌀',
-      draw(cx,cy){
+      draw(cx,cy,pal){
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
-        const hueBase = Math.random()*360;
+        const hueBase = palHue(pal);
         const n = 60 + Math.floor(Math.random()*30);
         for (let i=0;i<n;i++){
           const theta = i*0.35;
@@ -1289,7 +1931,7 @@
       }
     },
     { name:'棱光风暴', caption:'棱光碎裂 🔮',
-      draw(cx,cy){
+      draw(cx,cy,pal){
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         const shards = 6 + Math.floor(Math.random()*6);
@@ -1300,7 +1942,7 @@
           ctx.translate(x,y);
           ctx.rotate(Math.random()*Math.PI*2);
           ctx.globalAlpha = 0.16 + Math.random()*0.16;
-          ctx.fillStyle = `hsl(${Math.random()*360},80%,65%)`;
+          ctx.fillStyle = `hsl(${palHue(pal)+ (Math.random()-0.5)*90},80%,65%)`;
           ctx.beginPath();
           ctx.moveTo(-w/2,0); ctx.lineTo(0,-h/2); ctx.lineTo(w/2,0); ctx.lineTo(0,h/2); ctx.closePath();
           ctx.fill();
@@ -1345,12 +1987,74 @@
     }
   ];
 
+  // Radial "zoom blur" behind the fox: the frame reads as a caught moment rather
+  // than a flat screenshot, and the eye lands on the fox instead of wandering
+  // over an evenly-busy field of particles.
+  function snapshotFrame(){
+    const snap = document.createElement('canvas');
+    snap.width = canvas.width; snap.height = canvas.height;
+    snap.getContext('2d').drawImage(canvas, 0, 0);
+    return snap;
+  }
+
+  function paintFocusPull(snap, cx, cy){
+    ctx.save();
+    ctx.globalAlpha = 0.13;
+    for (let i=1;i<=5;i++){
+      const s = 1 + i*0.022;
+      ctx.setTransform(dpr,0,0,dpr,0,0);
+      ctx.translate(cx, cy);
+      ctx.scale(s, s);
+      ctx.translate(-cx, -cy);
+      ctx.drawImage(snap, 0, 0, cw, ch);
+    }
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.restore();
+  }
+
+  // Re-seat the fox on top of the flourish. Without this the burst — especially
+  // the additive ones — swallows the subject and the photo is just light.
+  function paintSubjectPunch(snap, cx, cy){
+    const rings = [[76,0.22],[60,0.28],[46,0.42]]; // feathered, so no hard cut-out edge
+    for (const [r, a] of rings){
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.clip();
+      ctx.globalAlpha = a;
+      ctx.drawImage(snap, 0, 0, cw, ch);
+      ctx.restore();
+    }
+  }
+
+  // Shared post pass — one film finish every style inherits, so photos read as
+  // developed frames rather than raw canvas renders.
+  function paintFilmFinish(){
+    ctx.save();
+    const vig = ctx.createRadialGradient(cw/2,ch/2,Math.min(cw,ch)*0.28, cw/2,ch/2,Math.max(cw,ch)*0.72);
+    vig.addColorStop(0,'rgba(0,0,0,0)');
+    vig.addColorStop(1,'rgba(0,0,0,0.42)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0,0,cw,ch);
+    if (!grainPattern) grainPattern = ctx.createPattern(grain,'repeat');
+    ctx.globalAlpha = 0.085;
+    ctx.globalCompositeOperation = 'overlay';
+    ctx.fillStyle = grainPattern;
+    ctx.fillRect(0,0,cw,ch);
+    ctx.restore();
+  }
+
   function paintCaptureFlourish(cx, cy){
-    const pool = bondLevel >= BOND_UNLOCK_STYLE_AT ? CAPTURE_STYLES.concat(UNLOCKABLE_STYLES) : CAPTURE_STYLES;
+    const pool = CAPTURE_STYLES.concat(
+      UNLOCKABLE_STYLES.filter(s => unlockedStyles.includes(s.name) || bondLevel >= BOND_UNLOCK_STYLE_AT)
+    );
     const style = pool[Math.floor(Math.random()*pool.length)];
-    style.draw(cx, cy);
-    // unifying color-grade wash so the burst reads as one cohesive, deliberate mood
-    const hue = Math.random()*360;
+    const snap = snapshotFrame();
+    paintFocusPull(snap, cx, cy);
+    // the flourish borrows this stretch of world's own colour, so the photo looks
+    // like it belongs to where it was taken instead of a filter dropped on top
+    const pal = paletteAt(state.foxX, state.foxY);
+    style.draw(cx, cy, pal);
+    paintSubjectPunch(snap, cx, cy);
+    const hue = pal.hue + (Math.random()-0.5)*50;
     const grad = ctx.createLinearGradient(0,0,cw,ch);
     grad.addColorStop(0, `hsla(${hue},70%,60%,0.10)`);
     grad.addColorStop(1, `hsla(${(hue+60)%360},70%,55%,0.10)`);
@@ -1359,6 +2063,7 @@
     ctx.fillStyle = grad;
     ctx.fillRect(0,0,cw,ch);
     ctx.restore();
+    paintFilmFinish();
     return style;
   }
 
@@ -1383,15 +2088,28 @@
 
   const captions = ['哎呀 💫', '嘭～🌀', '定格 📸', '这一瞬 💫'];
 
+  const CAPTURE_SIZE = 640; // fixed square output — independent of screen size/orientation
+
   function captureAndShow(style){
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+    const side = Math.min(cw, ch) * dpr;
+    const sx = (canvas.width - side) / 2;
+    const sy = (canvas.height - side) / 2;
+    const off = document.createElement('canvas');
+    off.width = CAPTURE_SIZE; off.height = CAPTURE_SIZE;
+    off.getContext('2d').drawImage(canvas, sx, sy, side, side, 0, 0, CAPTURE_SIZE, CAPTURE_SIZE);
+    const dataUrl = off.toDataURL('image/png');
     const caption = (style && style.caption) ? style.caption : captions[Math.floor(Math.random()*captions.length)];
     polaroidImg.src = dataUrl;
     polaroidCaption.textContent = caption;
     bumpOverlay.classList.add('show');
     polaroid.classList.remove('show');
     requestAnimationFrame(()=>{ requestAnimationFrame(()=> polaroid.classList.add('show')); });
-    savePhotoToAlbum(dataUrl, caption);
+    // Kept only if you say so — an album of every scrape is a log, not a collection.
+    pendingPhoto = { dataUrl, caption };
+    const keepBtn = document.getElementById('keepPhotoBtn');
+    const hint = document.getElementById('saveHint');
+    if (keepBtn){ keepBtn.disabled = false; keepBtn.style.display = ''; }
+    if (hint) hint.textContent = '要把这一张留下来吗？';
     addBond(1);
     if (state.wander){
       clearTimeout(captureAndShow._wanderTimer);
@@ -1400,6 +2118,16 @@
       }, 1700);
     }
   }
+
+  let pendingPhoto = null;
+  document.getElementById('keepPhotoBtn').addEventListener('click', ()=>{
+    if (!pendingPhoto) return;
+    savePhotoToAlbum(pendingPhoto.dataUrl, pendingPhoto.caption);
+    pendingPhoto = null;
+    const keepBtn = document.getElementById('keepPhotoBtn');
+    keepBtn.disabled = true; keepBtn.style.display = 'none';
+    document.getElementById('saveHint').textContent = '已收藏进相册 📔';
+  });
 
   function showToast(msg){
     toastEl.textContent = msg;
@@ -1460,24 +2188,170 @@
     }
   }
 
+  // ================= Lifetime record, stardust, waymarks =================
+  // The world itself is a pure function of coordinates and never needs saving —
+  // only how far you and the fox have come together does.
+  let lifetime = { meters:0, runs:0, days:0, lastDay:null, marks:[], folk:[] };
+  let stardust = 0;
+  let unlockedStyles = [];
+  let lifetimeLoaded = false;
+  let carriedMeters = 0; // this run's metres, already folded into the lifetime total
+
+  const WAYMARK_LINES = [
+    '第一次遇见你的时候，毛毛还不敢跟太近',
+    '这条路你们已经走熟了，风也认得',
+    '回头看，起点已经看不见了',
+    '毛毛说，走到这里的人不多',
+    '星星好像近了一点点，也可能是错觉',
+    '你们一起走过的，比很多人的一生还长',
+  ];
+  function waymarkLine(meters){
+    return WAYMARK_LINES[Math.min(WAYMARK_LINES.length-1, Math.floor(meters/2000))];
+  }
+
+  // 1000m, then every 2000m, widening to every 5000m once the early ones are past
+  function nextMilestone(after){
+    if (after < 1000) return 1000;
+    if (after < 9000) return Math.floor(after/2000)*2000 + 2000;
+    return Math.floor(after/5000)*5000 + 5000;
+  }
+
+  function todayKey(){
+    const d = new Date();
+    return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate();
+  }
+
+  async function loadLifetime(){
+    const db = await getAlbumDB();
+    if (!db) { lifetimeLoaded = true; return; }
+    try{
+      const tx = db.transaction(META_STORE, 'readonly');
+      const store = tx.objectStore(META_STORE);
+      store.get('lifetime').onsuccess = (e)=>{
+        if (e.target.result) lifetime = Object.assign(lifetime, e.target.result.value);
+        if (lifetime.lastDay !== todayKey()){
+          lifetime.days = (lifetime.days||0) + 1;
+          lifetime.lastDay = todayKey();
+        }
+        lifetimeLoaded = true;
+        saveLifetime();
+        refreshDiaryBtnVisibility();
+      };
+      store.get('stardust').onsuccess = (e)=>{
+        stardust = e.target.result ? e.target.result.value : 0;
+        updateDustChip();
+      };
+      store.get('styles').onsuccess = (e)=>{
+        unlockedStyles = e.target.result ? e.target.result.value : [];
+      };
+    }catch(e){ lifetimeLoaded = true; }
+  }
+
+  async function saveLifetime(){
+    const db = await getAlbumDB();
+    if (!db) return;
+    try{
+      const tx = db.transaction(META_STORE, 'readwrite');
+      tx.objectStore(META_STORE).put({ key:'lifetime', value: lifetime });
+    }catch(e){}
+  }
+
+  async function saveStardust(){
+    const db = await getAlbumDB();
+    if (!db) return;
+    try{
+      const tx = db.transaction(META_STORE, 'readwrite');
+      tx.objectStore(META_STORE).put({ key:'stardust', value: stardust });
+    }catch(e){}
+  }
+
+  async function saveStyles(){
+    const db = await getAlbumDB();
+    if (!db) return;
+    try{
+      const tx = db.transaction(META_STORE, 'readwrite');
+      tx.objectStore(META_STORE).put({ key:'styles', value: unlockedStyles });
+    }catch(e){}
+  }
+
+  let lifetimeSaveT = 0;
+  function trackLifetime(deltaWorldUnits){
+    if (!lifetimeLoaded) return;
+    const runMeters = Math.floor(state.distance/8);
+    const gained = runMeters - carriedMeters;
+    if (gained > 0){
+      const before = lifetime.meters;
+      lifetime.meters += gained;
+      carriedMeters = runMeters;
+      const target = nextMilestone(before);
+      if (before < target && lifetime.meters >= target) placeWaymark(target);
+    }
+    lifetimeSaveT += deltaWorldUnits;
+    if (lifetimeSaveT > 4000){ lifetimeSaveT = 0; saveLifetime(); }
+  }
+
+  function recordWaymark(w){
+    if (!lifetime.marks) lifetime.marks = [];
+    if (lifetime.marks.some(m => m.meters === w.meters)) return;
+    lifetime.marks.push({ meters:w.meters, day:todayKey(), bond:bondLevel, lit:false });
+    saveLifetime();
+    refreshDiaryBtnVisibility();
+  }
+
+  function noteFolkMet(kind){
+    if (!lifetime.folk) lifetime.folk = [];
+    if (lifetime.folk.includes(kind)) return;
+    lifetime.folk.push(kind);
+    saveLifetime();
+  }
+
+  function addStardust(n){
+    stardust += n;
+    saveStardust();
+    updateDustChip();
+  }
+
+  function spendStardust(n){
+    if (stardust < n) return false;
+    stardust -= n;
+    saveStardust();
+    updateDustChip();
+    return true;
+  }
+
+  function updateDustChip(){
+    const el = document.getElementById('dustLabel');
+    if (el) el.textContent = stardust;
+  }
+
   // ================= Story diary — narrative beats unlocked by bond level =================
+  // Always available: why the fox is running at all. The diary used to open on
+  // "认出脚步声" with the premise never stated anywhere.
+  const PROLOGUE = {
+    level: 0,
+    title: '序章 · 那颗没有熄灭的星',
+    stage: '还没有人陪它跑的时候',
+    text: '很久以前，有个从很小的星球来的男孩，驯养了一只狐狸。分别那天，男孩说，麦田的颜色会让他想起狐狸的毛色，这就够了。\n\n男孩回到了自己的星球，狐狸没有等到他回来——但它记住了"被驯养"的感觉：世界从此有了颜色，风也有了方向。这份记挂，它一代代传给了愿意陪它奔跑的人。\n\n毛毛，就是这样传下来的狐狸。它在追一颗星星，那颗星星白天看不见，但从没熄灭过。至于会不会真的抵达，毛毛好像没那么在乎——它更在乎的是，这一路有没有人愿意陪它一起跑。'
+  };
+
   const STORY_CHAPTERS = [
-    { level:3, title:'认出脚步声',
+    { level:3, title:'认出脚步声', stage:'星星还很远，但已经不是一个人在跑了',
       text:'起初，毛毛只是远远地跟着，绕开你，又忍不住悄悄靠近。今天它第一次没有躲开——原来被记住的感觉，是这样的。' },
-    { level:8, title:'学会等待',
+    { level:8, title:'学会等待', stage:'开始明白，等待本身也是在靠近',
       text:'你离开的时候，毛毛会一直望着你来的方向。它开始明白，等待也是陪伴的一种。往后的相框里，或许会多一点只属于你们的颜色。' },
-    { level:15, title:'专属的秘密',
+    { level:15, title:'专属的秘密', stage:'麦田有了颜色，风开始有方向',
       text:'毛毛开始在草丛里给你留一些小记号——只有你能看懂的那种。它说，被驯养后的世界，连风的颜色都不一样了。' },
-    { level:25, title:'练习说告别',
+    { level:25, title:'练习说告别', stage:'越靠近星星，越明白离别不是终点',
       text:'毛毛忽然安静下来，蹭了蹭你的手心。它说，麦田的颜色以后会让它想起你——所以离别没那么可怕，只是提前学会想念。' },
-    { level:40, title:'你负责的星球',
+    { level:40, title:'你负责的星球', stage:'这一次，换毛毛陪你走剩下的路',
       text:'你已经跑了很久很久。毛毛说，你驯养的不只是一只狐狸，是从此对这片土地多了一份记挂——这份记挂，往后都是你的了。' },
   ];
   let unlockedChapters = [];
 
   function refreshDiaryBtnVisibility(){
-    const hasEntries = unlockedChapters.length > 0 || metAsteroids.length > 0;
-    document.getElementById('diaryBtn').classList.toggle('unearned', !hasEntries);
+    // The diary now always holds the prologue and the lifetime record, so it is
+    // never empty — it stops being a locked-looking button from the first run.
+    document.getElementById('diaryBtn').classList.remove('unearned');
   }
 
   async function loadChapters(){
@@ -1832,28 +2706,91 @@
     diaryListEl.innerHTML = '';
     const chapters = STORY_CHAPTERS.filter(c => unlockedChapters.includes(c.level));
     const asteroids = ASTEROID_CHARACTERS.filter(a => metAsteroids.includes(a.key));
-    if (chapters.length === 0 && asteroids.length === 0){
-      diaryEmptyEl.style.display = 'block';
-      diaryListEl.style.display = 'none';
-    } else {
-      diaryEmptyEl.style.display = 'none';
-      diaryListEl.style.display = 'flex';
-      const addCard = (label, title, text)=>{
-        const card = document.createElement('div');
-        card.className = 'diary-card';
-        const t = document.createElement('div');
-        t.className = 'dc-title';
-        t.textContent = label + ' · ' + title;
-        const p = document.createElement('div');
-        p.className = 'dc-text';
-        p.textContent = text;
-        card.appendChild(t);
-        card.appendChild(p);
-        diaryListEl.appendChild(card);
-      };
-      chapters.forEach(c => addCard('Lv.' + c.level, c.title, c.text));
-      asteroids.forEach(a => addCard('🪐', a.title, a.text));
+    diaryEmptyEl.style.display = 'none';
+    diaryListEl.style.display = 'flex';
+
+    const addCard = (label, title, text, stage)=>{
+      const card = document.createElement('div');
+      card.className = 'diary-card';
+      const t = document.createElement('div');
+      t.className = 'dc-title';
+      t.textContent = label + ' · ' + title;
+      card.appendChild(t);
+      if (stage){
+        const s = document.createElement('div');
+        s.className = 'dc-text';
+        s.style.opacity = '0.62';
+        s.style.fontStyle = 'italic';
+        s.textContent = stage;
+        card.appendChild(s);
+      }
+      const p = document.createElement('div');
+      p.className = 'dc-text';
+      p.textContent = text;
+      card.appendChild(p);
+      diaryListEl.appendChild(card);
+      return card;
+    };
+
+    // Lifetime summary always leads — "how far have we come" is the question the
+    // per-run distance counter can never answer.
+    const km = (lifetime.meters/1000).toFixed(2);
+    const summary = addCard('🏞️', '一起走过的路',
+      `累计 ${lifetime.meters} 米（约 ${km} 公里）· 陪伴 ${lifetime.days||1} 天 · 路标 ${(lifetime.marks||[]).length} 座 · 遇见过 ${(lifetime.folk||[]).length} 位路人`);
+    summary.style.borderColor = 'rgba(242,183,5,0.4)';
+
+    if ((lifetime.marks||[]).length){
+      const marks = lifetime.marks.slice().sort((a,b)=>a.meters-b.meters);
+      addCard('🪧', '路标回顾',
+        marks.map(m => `${m.lit?'✨':'·'} ${m.meters}m — ${m.day}（当时 Lv.${m.bond}）`).join('\n'));
     }
+
+    addCard('📖', PROLOGUE.title.replace('序章 · ',''), PROLOGUE.text, PROLOGUE.stage);
+    chapters.forEach(c => addCard('Lv.' + c.level, c.title, c.text, c.stage));
+    asteroids.forEach(a => addCard('🪐', a.title, a.text));
+
+    // Stardust sink #1: light a waymark you have already walked past.
+    const unlit = (lifetime.marks||[]).filter(m => !m.lit);
+    if (unlit.length){
+      const cost = 5;
+      const card = addCard('⭐', '点亮一座路标',
+        `你有 ${stardust} 粒星尘。花 ${cost} 粒，可以点亮最早那座还暗着的路标（${unlit[0].meters}m），它会在回顾里一直亮着。`);
+      const btn = document.createElement('button');
+      btn.className = 'bigbtn iconbtn';
+      btn.style.marginTop = '10px';
+      btn.innerHTML = '<span class="bi">✨</span>点亮 ' + unlit[0].meters + 'm';
+      btn.disabled = stardust < cost;
+      btn.addEventListener('click', ()=>{
+        if (!spendStardust(cost)) return;
+        unlit[0].lit = true;
+        const live = waymarks.find(w => w.meters === unlit[0].meters);
+        if (live) live.lit = true;
+        saveLifetime();
+        openDiary();
+      });
+      card.appendChild(btn);
+    }
+
+    // Stardust sink #2: buy a rare capture style instead of waiting on bond level.
+    const lockable = UNLOCKABLE_STYLES.filter(s => !unlockedStyles.includes(s.name) && bondLevel < BOND_UNLOCK_STYLE_AT);
+    if (lockable.length){
+      const cost = 8;
+      const card = addCard('⭐', '换一种相框',
+        `花 ${cost} 粒星尘，提前解锁「${lockable[0].name}」这种拍照风格，不用等羁绊攒到 Lv.${BOND_UNLOCK_STYLE_AT}。`);
+      const btn = document.createElement('button');
+      btn.className = 'bigbtn iconbtn';
+      btn.style.marginTop = '10px';
+      btn.innerHTML = '<span class="bi">🖼️</span>解锁 ' + lockable[0].name;
+      btn.disabled = stardust < cost;
+      btn.addEventListener('click', ()=>{
+        if (!spendStardust(cost)) return;
+        unlockedStyles.push(lockable[0].name);
+        saveStyles();
+        openDiary();
+      });
+      card.appendChild(btn);
+    }
+
     diaryOverlay.classList.add('show');
   }
 
@@ -1941,6 +2878,11 @@
     endOverlay.classList.remove('show');
     state.foxX = randRange(-2000,2000);
     state.foxY = randRange(-2000,2000);
+    carriedMeters = 0;
+    lifetime.runs = (lifetime.runs||0) + 1;
+    saveLifetime();
+    npcs.length = 0; dustMotes.length = 0; waymarks.length = 0;
+    state.lastFolkKeys = {};
     state.distance = 0; state.bumps = 0;
     state.speedMultiplier = 1; state.speedTarget = 1; state.speedVelocity = 0; state.lastSpeedCellKey = null;
     updateSpeedChip();
@@ -2066,4 +3008,5 @@
   loadBond();
   loadChapters();
   loadAsteroids();
+  loadLifetime();
 })();
