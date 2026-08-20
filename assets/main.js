@@ -109,18 +109,36 @@
     };
   }
   let tod = timeOfDay();
-  setInterval(()=>{
-    tod = timeOfDay();
-    cellCache.clear(); // cached cells carry a baked palette, so re-derive them
-  }, 60000);
+  setInterval(()=>{ tod = timeOfDay(); }, 60000);
 
+  // Time of day is deliberately kept OUT of the palette: cells cache their palette,
+  // so baking it in meant clearing the whole cache every minute, which cost a
+  // ~110ms hitch. It's light, not terrain — so it's applied as one tint pass below.
   function paletteAt(wx, wy){
     const p = warp(wx*0.0010, wy*0.0010);
-    const hue = fbm(p[0], p[1], 500) * 360 * 2.4 + tod.hueShift; // wide-range warped hue drift
-    const mood = Math.max(0, Math.min(1, fbm(wx*0.00075 + 300, wy*0.00075 + 300, 600) + (tod.day-0.5)*0.3));
+    const hue = fbm(p[0], p[1], 500) * 360 * 2.4; // wide-range warped hue drift
+    const mood = fbm(wx*0.00075 + 300, wy*0.00075 + 300, 600);   // 0 dark/moody .. 1 bright/airy
     const energy = fbm(wx*0.0016 + 700, wy*0.0016 + 700, 800);   // 0 calm/sparse .. 1 vivid/dense
     const accentHue = hue + 130 + fbm(wx*0.0021, wy*0.0021, 900) * 100;
     return { hue, mood, energy, accentHue };
+  }
+
+  // One full-screen pass: the same ground reads differently morning vs. night.
+  function drawTimeWash(){
+    const night = 1 - tod.day;
+    if (night < 0.04 && tod.warmth < 0.04) return;
+    ctx.save();
+    if (night > 0.04){
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.fillStyle = `rgba(120,140,220,${0.10 + night*0.26})`;
+      ctx.fillRect(0,0,cw,ch);
+    }
+    if (tod.warmth > 0.04){
+      ctx.globalCompositeOperation = 'overlay';
+      ctx.fillStyle = `rgba(255,176,90,${tod.warmth*0.20})`;
+      ctx.fillRect(0,0,cw,ch);
+    }
+    ctx.restore();
   }
 
   // ================= World generation =================
@@ -1811,6 +1829,7 @@
 
     drawFireflies(state.foxX, state.foxY, t, pal);
     drawAurora(pal, t);
+    drawTimeWash();
     drawVignette(breathPhase(t));
     drawGrain();
 

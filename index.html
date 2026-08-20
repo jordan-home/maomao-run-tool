@@ -71,6 +71,7 @@
   .chip{
     background:rgba(20,12,32,0.55);
     color:#FFF3E0;
+    -webkit-backdrop-filter: blur(3px);
     backdrop-filter: blur(3px);
     padding:6px 12px;
     border-radius:999px;
@@ -94,6 +95,7 @@
     width:38px; height:38px;
     border:none; border-radius:999px;
     background:rgba(20,12,32,0.55);
+    -webkit-backdrop-filter: blur(3px);
     backdrop-filter: blur(3px);
     color:#FFF3E0;
     display:flex; align-items:center; justify-content:center;
@@ -125,6 +127,7 @@
     text-align:center;
     padding:24px;
     background:rgba(20,12,32,0.78);
+    -webkit-backdrop-filter:blur(2px);
     backdrop-filter:blur(2px);
     opacity:0; pointer-events:none;
     transition:opacity 0.25s ease;
@@ -323,7 +326,7 @@
   }
   #galleryGrid::-webkit-scrollbar-thumb:hover{ background:rgba(242,183,5,0.75); }
   .gallery-thumb{
-    aspect-ratio: 3/4;
+    aspect-ratio: 1/1;
     border-radius:8px;
     overflow:hidden;
     border:2px solid rgba(255,255,255,0.12);
