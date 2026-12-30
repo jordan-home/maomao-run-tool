@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport"
-        content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+        content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>毛毛的奔跑日记</title>
+  <meta name="description" content="陪小狐狸毛毛奔跑，探索不断变化的世界、收集旅途中的照片，并在故事里留下属于你们的回忆。支持键盘和触屏操作。" />
 <style>
   :root{
     --dusk-top:#2A1B3D;
@@ -29,7 +30,7 @@
     overflow:hidden;
     font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     background:radial-gradient(120% 100% at 50% 0%, var(--dusk-top) 0%, var(--dusk-bottom) 70%);
-    touch-action:none;
+    touch-action:pinch-zoom;
     user-select:none;
   }
   #stage{
@@ -425,7 +426,7 @@
 
       <div class="overlay" id="storyOverlay">
         <div class="bond-line" id="storyBadge">🐾❤ Lv.0</div>
-        <h1 id="storyTitle"></h1>
+        <h1 id="storyTitle">毛毛的故事</h1>
         <p id="storyText"></p>
         <button class="bigbtn iconbtn" id="storyContinueBtn"><span class="bi">▶</span>继续</button>
       </div>
